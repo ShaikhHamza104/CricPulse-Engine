@@ -1,0 +1,23 @@
+name: Render Keep-Alive Heartbeat
+
+on:
+  schedule:
+    # Runs every 14 minutes to prevent Render free tier from sleeping (15-minute inactivity limit)
+    - cron: '*/14 * * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub UI
+
+jobs:
+  ping-heartbeat:
+    name: Ping Cloud Instances
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping CricPulse-Engine
+        run: |
+          echo "Pinging CricPulse Engine..."
+          RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}s" https://cricpulse-engine.onrender.com/health)
+          echo "$RESPONSE"
+          if echo "$RESPONSE" | grep -q "HTTP_STATUS:200"; then
+            echo "✅ CricPulse Engine is awake and healthy."
+          else
+            echo "⚠️ Warning: Non-200 status or cold-start warming up."
+          fi

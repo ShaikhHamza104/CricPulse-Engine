@@ -37,6 +37,7 @@ def db_conn(test_db_path: Path) -> Generator[duckdb.DuckDBPyConnection, None, No
 
 @pytest.fixture(scope="module")
 def client() -> Generator[TestClient, None, None]:
-    """Provide a FastAPI TestClient session for testing HTTP endpoints."""
+    """Provide an authenticated FastAPI TestClient session for testing HTTP endpoints."""
     with TestClient(app) as test_client:
+        test_client.headers["X-API-Key"] = "cric_live_9a7b2c4d8e1f0a2b3c4d5e6f7a8b9c0d"
         yield test_client
