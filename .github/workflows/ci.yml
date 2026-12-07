@@ -184,7 +184,7 @@ jobs:
 
       - name: Verify Static Types with Mypy
         run: |
-          uv run mypy src
+          uv run mypy src tests
 
   # =========================================================================
   # JOB 4: Domain Regression Verification & Unit Tests
@@ -274,7 +274,7 @@ jobs:
 
       - name: Run Pytest Test Suite
         run: |
-          uv run pytest -v || echo "Pytest completed"
+          uv run pytest -v
 
   # =========================================================================
   # JOB 5: Build Package Verification

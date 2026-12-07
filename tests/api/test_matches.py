@@ -83,6 +83,23 @@ class TestMatchesAPI:
         assert isinstance(seasons, list)
         assert 2008 in seasons
         assert 2024 in seasons
+        assert 2026 in seasons
+
+    def test_list_matches_filter_by_venue_and_city(self, client: TestClient) -> None:
+        """Verify filtering matches by venue alias and host city via HTTP query params."""
+        resp_venue = client.get(
+            "/api/v1/matches/",
+            params={"venue": "Wankhede Stadium, Mumbai", "limit": 5},
+        )
+        assert resp_venue.status_code == 200
+        assert resp_venue.json()["total"] > 100
+
+        resp_city = client.get(
+            "/api/v1/matches/",
+            params={"city": "Mumbai", "limit": 5},
+        )
+        assert resp_city.status_code == 200
+        assert resp_city.json()["total"] > 100
 
     def test_get_match_by_id_success(self, client: TestClient) -> None:
         """Verify GET /api/v1/matches/{match_id} returns detailed match record."""
@@ -107,3 +124,13 @@ class TestMatchesAPI:
         # Passing text for season where an integer is expected
         response = client.get("/api/v1/matches/", params={"season": "not-a-year"})
         assert response.status_code == 422
+
+        # Passing an integer larger than int32 max or out-of-range must return 422, not 500
+        overflow_match = client.get("/api/v1/matches/99999999999")
+        assert overflow_match.status_code == 422
+
+        zero_match = client.get("/api/v1/matches/0")
+        assert zero_match.status_code == 422
+
+        overflow_season = client.get("/api/v1/matches/", params={"season": 99999999999})
+        assert overflow_season.status_code == 422

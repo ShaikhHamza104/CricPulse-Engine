@@ -123,3 +123,22 @@ class TestAnalyticsAPI:
             params={"venue": "unknown stadium nowhere"},
         )
         assert response.status_code == 404
+
+    def test_validation_rejects_malformed_player_id_and_invalid_seasons(
+        self, client: TestClient
+    ) -> None:
+        """Verify strict parameter bounds reject malformed IDs, blank teams, and bad seasons."""
+        bad_id = client.get("/api/v1/players/bad!id;DROP")
+        assert bad_id.status_code == 422
+
+        blank_team = client.get(
+            "/api/v1/analytics/head-to-head",
+            params={"team1": "   ", "team2": "RCB"},
+        )
+        assert blank_team.status_code == 400
+
+        out_of_range_season = client.get(
+            "/api/v1/analytics/orange-cap",
+            params={"season": 1995},
+        )
+        assert out_of_range_season.status_code == 422

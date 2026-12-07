@@ -24,13 +24,13 @@ The database implements a **Medallion Architecture**:
 ---
 
 ## 1. Clean Matches Table (`clean_matches` / `matches`)
-* **Total Records:** 1,243 fixtures (IPL 2008 – present)
+* **Total Records:** 1,243 fixtures (IPL 2008 – 2026)
 * **Granularity:** One record per match
 
 | Column Name | Data Type | Nullable | Description | Example / Allowed Values |
 | :--- | :--- | :--- | :--- | :--- |
 | `match_id` | `INTEGER` (`int32`) | No | Unique match identifier assigned by Cricsheet | `1082591`, `335982` |
-| `season` | `INTEGER` (`int32`) | No | Normalized 4-digit IPL season year | `2008`, `2017`, `2024` |
+| `season` | `INTEGER` (`int32`) | No | Normalized 4-digit IPL season year | `2008`, `2017`, `2026` |
 | `date` | `TIMESTAMP` (`datetime64[us]`) | No | Official calendar date of the match | `2017-04-05` |
 | `team1` | `VARCHAR` | No | First listed competing team (lowercased, harmonized) | `sunrisers hyderabad` |
 | `team2` | `VARCHAR` | No | Second listed competing team (lowercased, harmonized) | `royal challengers bengaluru` |

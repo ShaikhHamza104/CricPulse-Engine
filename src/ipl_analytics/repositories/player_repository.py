@@ -1,8 +1,6 @@
 from typing import Any
 
-import duckdb
-
-from ipl_analytics.db.session import get_connection
+from ipl_analytics.repositories.base import BaseRepository
 from ipl_analytics.schemas.player import (
     BattingStats,
     BowlingStats,
@@ -12,21 +10,8 @@ from ipl_analytics.schemas.player import (
 )
 
 
-class PlayerRepository:
+class PlayerRepository(BaseRepository):
     """Repository for querying IPL player profiles and statistics from DuckDB."""
-
-    def __init__(self, connection: duckdb.DuckDBPyConnection | None = None) -> None:
-        self.con = (
-            connection if connection is not None else get_connection(read_only=True)
-        )
-
-    @staticmethod
-    def _fetch_dicts(cursor: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-        """Convert DuckDB cursor rows into dicts while preserving SQL NULL as Python None."""
-        if cursor.description is None:
-            return []
-        columns = [col[0] for col in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
     def _get_batting_stats(self, player_name: str) -> BattingStats | None:
         """Calculate career batting stats for a player from clean_deliveries.
@@ -186,13 +171,7 @@ class PlayerRepository:
         params: list[Any] = []
 
         if search is not None and search.strip():
-            # Escape SQL LIKE wildcards (%, _, \) so user input is treated literally
-            escaped_search = (
-                search.strip()
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            )
+            escaped_search = self._escape_like(search)
             conditions.append("player_name ILIKE ? ESCAPE '\\'")
             params.append(f"%{escaped_search}%")
 

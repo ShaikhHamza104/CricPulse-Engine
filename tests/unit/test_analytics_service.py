@@ -7,8 +7,8 @@ Concepts Taught Here:
 4. Boundary/Edge Testing: Handling 0 balls, division by zero, and maximum values.
 """
 
-from pydantic import ValidationError
 import pytest
+from pydantic import ValidationError
 
 from ipl_analytics.schemas.player import BattingStats
 
@@ -90,7 +90,7 @@ class TestCricketOversNotation:
 
     def test_overs_decimal_part_is_strictly_between_0_and_5(self) -> None:
         """CRITICAL DOMAIN RULE: Overs decimal part can NEVER be .6, .7, .8, or .9."""
-        for balls in range(0, 300):
+        for balls in range(300):
             overs = calculate_cricket_overs(balls)
             overs_str = f"{overs:.1f}"
             decimal_part = int(overs_str.split(".")[1])

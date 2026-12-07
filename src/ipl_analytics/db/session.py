@@ -1,10 +1,8 @@
-from pathlib import Path
-
 import duckdb
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from ipl_analytics.core.config import DUCKDB_PATH, PROJECT_ROOT  # noqa: F401
 
-DB_PATH = PROJECT_ROOT / "data" / "processed" / "ipl.duckdb"
+DB_PATH = DUCKDB_PATH
 
 
 def get_connection(read_only: bool = True):

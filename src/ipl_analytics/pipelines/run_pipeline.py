@@ -14,7 +14,6 @@ def main():
     print("[Transform] Processing Bronze (raw) and Silver (clean) transformations...")
     raw_data, clean_data = transform_matches(raw_matches)
 
-    raw_matches_df, raw_deliveries_df, raw_players_df = raw_data
     clean_matches_df, clean_deliveries_df, clean_players_df = clean_data
 
     print(f"  - Matches: {len(clean_matches_df):,} records")

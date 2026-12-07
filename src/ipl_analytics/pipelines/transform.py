@@ -154,7 +154,7 @@ def transform_raw_matches(
 
         # RAW PLAYER RECORD
         registry = info.get("registry", {}).get("people", {})
-        for team, names in info.get("players", {}).items():
+        for names in info.get("players", {}).values():
             for name in names:
                 player_id = registry.get(name)
                 if player_id:

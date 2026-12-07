@@ -1,3 +1,7 @@
+import hashlib
+import hmac
+import ipaddress
+import logging
 import re
 import time
 import uuid
@@ -13,28 +17,69 @@ from fastapi.responses import JSONResponse
 from ipl_analytics.api.dependencies import get_db
 from ipl_analytics.api.v1.router import api_router
 from ipl_analytics.core.config import (
+    ALLOW_OFFLINE_KEY_FALLBACK,
     CACHE_MAX_AGE_SECONDS,
     CORS_ALLOWED_ORIGINS,
     ENFORCE_API_KEYS,
     ENVIRONMENT,
     INTERNAL_SERVICE_SECRET,
     MASTER_API_KEYS,
+    NUM_PROXIES,
     PORTAL_INTERNAL_URL,
+    RATE_LIMIT_REQUESTS,
+    RATE_LIMIT_WINDOW_SECONDS,
     SENTRY_DSN,
 )
 
-# Cryptographic token structure: cric_live_ followed by 32 to 64 lowercase hexadecimal characters
+# Cryptographic token structure: cric_live_ followed by 32 to 64 lowercase hexadecimal chars
 API_KEY_PATTERN = re.compile(r"^cric_live_[0-9a-f]{32,64}$")
+logger = logging.getLogger(__name__)
 
-# API Key Verification In-Memory Cache (Key -> (timestamp, data_dict))
+# API Key Verification In-Memory Cache (sha256(key) -> (timestamp, data_dict))
 key_verification_cache: dict[str, tuple[float, dict]] = {}
 KEY_CACHE_TTL = 60.0  # 60s cache for sub-millisecond lookups while syncing revocations
+MAX_KEY_CACHE_SIZE = 5000
+MAX_RATE_LIMIT_BUCKETS = 10000
+
+
+def _cache_key_verification(key_hash: str, now: float, data: dict) -> None:
+    """Bound in-memory key cache size to prevent OOM from credential spraying."""
+    if len(key_verification_cache) >= MAX_KEY_CACHE_SIZE:
+        expired = [
+            k
+            for k, (ts, _) in key_verification_cache.items()
+            if now - ts >= KEY_CACHE_TTL
+        ]
+        for k in expired:
+            del key_verification_cache[k]
+        while len(key_verification_cache) >= MAX_KEY_CACHE_SIZE:
+            oldest_key = next(iter(key_verification_cache))
+            del key_verification_cache[oldest_key]
+    key_verification_cache[key_hash] = (now, data)
+
+
+# Public routes exempt from API key verification and rate limiting
+PUBLIC_EXEMPT_PATHS = frozenset(
+    {
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/health",
+        "/db-health",
+        "/",
+    }
+)
+
+
+def _hash_token(token: str) -> str:
+    """Return a SHA-256 hex digest so raw API keys are never stored in in-memory caches."""
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
 
 
 async def verify_api_key_with_portal(api_key: str) -> dict:
     """
-    Verifies API key status against Django Portal with in-memory caching.
-    Ensures revoked keys are immediately killed and retrieves tier rate limits.
+    Verify API key status against Django Portal with SHA-256 keyed in-memory caching.
+    Fails closed when Portal verification is unavailable unless ALLOW_OFFLINE_KEY_FALLBACK=true.
     """
     if MASTER_API_KEYS and api_key in MASTER_API_KEYS:
         return {
@@ -44,78 +89,311 @@ async def verify_api_key_with_portal(api_key: str) -> dict:
             "rate_limit_per_minute": 1200,
         }
 
+    key_hash = _hash_token(api_key)
     now = time.time()
-    cached = key_verification_cache.get(api_key)
+    cached = key_verification_cache.get(key_hash)
     if cached and (now - cached[0] < KEY_CACHE_TTL):
         return cached[1]
 
     # Microservice verification via Portal Internal API
     if PORTAL_INTERNAL_URL:
         try:
+            req_headers = {}
+            if INTERNAL_SERVICE_SECRET:
+                req_headers["X-Internal-Secret"] = INTERNAL_SERVICE_SECRET
+
             async with httpx.AsyncClient(timeout=2.0) as client:
                 resp = await client.get(
                     f"{PORTAL_INTERNAL_URL}/api/internal/verify-key/",
                     params={"key": api_key},
-                    headers={"X-Internal-Secret": INTERNAL_SERVICE_SECRET},
+                    headers=req_headers,
                 )
-                if resp.status_code == 200:
+                if resp.status_code == 200 or resp.status_code in (403, 404):
                     data = resp.json()
-                    key_verification_cache[api_key] = (now, data)
+                    _cache_key_verification(key_hash, now, data)
                     return data
-                elif resp.status_code in (403, 404):
-                    data = resp.json()
-                    key_verification_cache[api_key] = (now, data)
-                    return data
-        except Exception:
-            # Resilient fallback: allow valid cryptographic format if portal is offline
-            pass
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Portal key verification failed: %s", exc)
 
-    fallback_valid = bool(API_KEY_PATTERN.match(api_key))
-    result = {
-        "valid": fallback_valid,
-        "is_active": fallback_valid,
-        "tier": "free",
-        "rate_limit_per_minute": 60,
+    if ALLOW_OFFLINE_KEY_FALLBACK:
+        fallback_valid = bool(API_KEY_PATTERN.match(api_key))
+        result: dict = {
+            "valid": fallback_valid,
+            "is_active": fallback_valid,
+            "tier": "free",
+            "rate_limit_per_minute": RATE_LIMIT_REQUESTS,
+        }
+        if not fallback_valid:
+            result["reason"] = "invalid_format"
+        _cache_key_verification(key_hash, now, result)
+        return result
+
+    return {
+        "valid": False,
+        "is_active": False,
+        "reason": "portal_unavailable",
+        "status_code": 503,
     }
-    if not fallback_valid:
-        result["reason"] = "invalid_format"
-    key_verification_cache[api_key] = (now, result)
-    return result
+
 
 # Optional Centralized Sentry Observability
 if SENTRY_DSN:
     try:
         import sentry_sdk
+
         sentry_sdk.init(
             dsn=SENTRY_DSN,
             environment=ENVIRONMENT,
             traces_sample_rate=0.2,
         )
-    except Exception as exc:
-        pass
+    except (ImportError, ValueError) as exc:
+        logger.warning("Sentry initialization skipped: %s", exc)
 
-# Store IP -> list of request timestamps (typed for mypy)
+# Store client_identifier -> list of request timestamps (typed for mypy)
 request_history: dict[str, list[float]] = defaultdict(list)
 last_cleanup_time: float = time.time()
-RATE_LIMIT = 60  # Max requests
-WINDOW_SECONDS = 60  # In 60 seconds
-CLEANUP_INTERVAL = 60.0  # Prune dead IPs every 60 seconds
+RATE_LIMIT = RATE_LIMIT_REQUESTS
+WINDOW_SECONDS = RATE_LIMIT_WINDOW_SECONDS
+CLEANUP_INTERVAL = 60.0  # Prune dead identifiers every 60 seconds
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract real client IP behind reverse proxies (Render, Nginx, Cloudflare) or socket host."""
+    """
+    Extract client IP behind trusted reverse proxies using the rightmost hop
+    appended by the proxy (falling back to X-Real-IP and socket client host).
+    """
     forwarded_for = request.headers.get("X-Forwarded-For")
     if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
+        parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+        if parts:
+            candidate = parts[-NUM_PROXIES] if len(parts) >= NUM_PROXIES else parts[-1]
+            try:
+                ipaddress.ip_address(candidate)
+                return candidate
+            except ValueError:
+                pass
 
     real_ip = request.headers.get("X-Real-IP")
     if real_ip:
-        return real_ip.strip()
+        candidate = real_ip.strip()
+        try:
+            ipaddress.ip_address(candidate)
+            return candidate
+        except ValueError:
+            pass
 
     return request.client.host if request.client else "127.0.0.1"
 
 
-app = FastAPI()
+app = FastAPI(
+    title="CricPulse-Engine IPL Analytics API",
+    description="High-performance columnar IPL analytics engine powered by FastAPI and DuckDB.",
+    version="1.0.0",
+)
+
+
+@app.exception_handler(duckdb.Error)
+async def duckdb_exception_handler(request: Request, exc: duckdb.Error):
+    """Prevent DuckDB internal details or tracebacks from leaking on query errors."""
+    logger.exception("DuckDB query error on %s", request.url.path)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Analytical database temporarily unavailable."},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Catch unexpected server errors cleanly with structured JSON and zero traceback leaks."""
+    logger.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
+    )
+
+
+# NOTE on Starlette middleware order:
+# Middlewares execute on incoming requests in REVERSE registration order.
+# Registering innermost first -> outermost last guarantees:
+# CORS -> Request-ID -> Process-Time -> Security Headers -> API Key Auth -> Rate Limit -> Cache.
+
+
+@app.middleware("http")
+async def add_cache_control_headers(request: Request, call_next):
+    response = await call_next(request)
+    if response.status_code == 200 and (
+        "/analytics/" in request.url.path or "/matches/seasons" in request.url.path
+    ):
+        response.headers["Cache-Control"] = (
+            f"public, max-age={CACHE_MAX_AGE_SECONDS}, stale-while-revalidate=86400"
+        )
+    return response
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    global last_cleanup_time
+
+    if request.url.path in PUBLIC_EXEMPT_PATHS:
+        return await call_next(request)
+
+    # Multi-tenant client identifier: authenticated requests are keyed by hashed API key
+    # (or trusted internal service) set upstream by api_key_validation_middleware.
+    rate_limit_key = getattr(request.state, "rate_limit_key", None)
+    if not rate_limit_key:
+        api_key = request.headers.get("X-API-Key")
+        if api_key:
+            rate_limit_key = f"key:{_hash_token(api_key)}"
+        else:
+            rate_limit_key = f"ip:{get_client_ip(request)}"
+
+    limit = max(1, int(getattr(request.state, "rate_limit", RATE_LIMIT)))
+    now = time.time()
+
+    # Periodic memory cleanup to prevent unbounded dict growth (OOM protection)
+    if (
+        now - last_cleanup_time > CLEANUP_INTERVAL
+        or len(request_history) >= MAX_RATE_LIMIT_BUCKETS
+    ):
+        stale_keys = [
+            k
+            for k, timestamps in request_history.items()
+            if not timestamps or (now - timestamps[-1] >= WINDOW_SECONDS)
+        ]
+        for k in stale_keys:
+            del request_history[k]
+        while len(request_history) >= MAX_RATE_LIMIT_BUCKETS:
+            oldest_bucket = next(iter(request_history))
+            del request_history[oldest_bucket]
+        last_cleanup_time = now
+
+    timestamps = [
+        t for t in request_history[rate_limit_key] if now - t < WINDOW_SECONDS
+    ]
+    current_count = len(timestamps)
+    request_history[rate_limit_key] = timestamps
+
+    if current_count >= limit:
+        retry_after = max(1, int(WINDOW_SECONDS - (now - timestamps[0])))
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": (
+                    f"Rate limit exceeded ({limit} req/{WINDOW_SECONDS}s). "
+                    f"Try again in {retry_after} seconds."
+                )
+            },
+            headers={
+                "Retry-After": str(retry_after),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(int(now + retry_after)),
+            },
+        )
+
+    request_history[rate_limit_key].append(now)
+    response = await call_next(request)
+
+    response.headers["X-RateLimit-Limit"] = str(limit)
+    response.headers["X-RateLimit-Remaining"] = str(max(0, limit - current_count - 1))
+    response.headers["X-RateLimit-Reset"] = str(int(now + WINDOW_SECONDS))
+    return response
+
+
+@app.middleware("http")
+async def api_key_validation_middleware(request: Request, call_next):
+    if not ENFORCE_API_KEYS:
+        return await call_next(request)
+
+    if request.url.path in PUBLIC_EXEMPT_PATHS:
+        return await call_next(request)
+
+    if request.url.path.startswith("/api/"):
+        api_key = request.headers.get("X-API-Key")
+        internal_secret = request.headers.get("X-Internal-Secret", "")
+
+        # Trusted server-to-server Portal requests (e.g. Analytics Showcase SSR)
+        if (
+            not api_key
+            and INTERNAL_SERVICE_SECRET
+            and internal_secret
+            and hmac.compare_digest(internal_secret, INTERNAL_SERVICE_SECRET)
+        ):
+            request.state.rate_limit_key = "internal:portal"
+            request.state.rate_limit = max(RATE_LIMIT, 1200)
+            return await call_next(request)
+
+        if not api_key:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": (
+                        "Missing X-API-Key header. Obtain a free API key at "
+                        "https://cricpulse-portal.onrender.com"
+                    )
+                },
+            )
+
+        format_valid = bool(API_KEY_PATTERN.match(api_key)) or (
+            bool(MASTER_API_KEYS) and api_key in MASTER_API_KEYS
+        )
+        if not format_valid:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": (
+                        "Invalid X-API-Key credential format. "
+                        "Verify your key in the CricPulse Portal."
+                    )
+                },
+            )
+
+        key_info = await verify_api_key_with_portal(api_key)
+        if not key_info.get("valid") or not key_info.get("is_active"):
+            reason = key_info.get("reason", "invalid")
+            if reason == "portal_unavailable":
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "detail": (
+                            "Credential verification service temporarily unavailable. "
+                            "Please retry shortly."
+                        )
+                    },
+                )
+            error_msg = (
+                "API key has been permanently revoked. Generate a new key at "
+                "https://cricpulse-portal.onrender.com"
+                if reason == "revoked"
+                else "Invalid X-API-Key credential. Verify your key in the CricPulse Portal."
+            )
+            return JSONResponse(
+                status_code=401,
+                content={"detail": error_msg},
+            )
+
+        request.state.api_key = api_key
+        request.state.rate_limit_key = f"key:{_hash_token(api_key)}"
+        request.state.rate_limit = key_info.get("rate_limit_per_minute", RATE_LIMIT)
+
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if ENVIRONMENT == "production":
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+    if response.status_code >= 400 and "Cache-Control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.middleware("http")
@@ -136,172 +414,20 @@ async def add_request_id_header(request: Request, call_next):
     return response
 
 
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    return response
-
-
 is_wildcard_cors = "*" in CORS_ALLOWED_ORIGINS
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=not is_wildcard_cors,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "HEAD", "OPTIONS"],
     allow_headers=["*"],
 )
-
-
-@app.middleware("http")
-async def add_cache_control_headers(request: Request, call_next):
-    response = await call_next(request)
-    if response.status_code == 200 and (
-        "/analytics/" in request.url.path or "/matches/seasons" in request.url.path
-    ):
-        response.headers["Cache-Control"] = (
-            f"public, max-age={CACHE_MAX_AGE_SECONDS}, stale-while-revalidate=86400"
-        )
-    return response
-
-
-@app.middleware("http")
-async def api_key_validation_middleware(request: Request, call_next):
-    # Only enforce when ENFORCE_API_KEYS=true
-    if not ENFORCE_API_KEYS:
-        return await call_next(request)
-
-    # Skip health probes, root, docs, and schema
-    if request.url.path in (
-        "/docs",
-        "/redoc",
-        "/openapi.json",
-        "/health",
-        "/db-health",
-        "/",
-    ):
-        return await call_next(request)
-
-    # Validate /api/* routes
-    if request.url.path.startswith("/api/"):
-        api_key = request.headers.get("X-API-Key")
-        if not api_key:
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "detail": "Missing X-API-Key header. Obtain a free API key at https://cricpulse-portal.onrender.com"
-                },
-            )
-
-        # Cryptographic format or master key pre-validation
-        format_valid = bool(API_KEY_PATTERN.match(api_key)) or (
-            bool(MASTER_API_KEYS) and api_key in MASTER_API_KEYS
-        )
-        if not format_valid:
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "detail": "Invalid X-API-Key credential format. Verify your key in the CricPulse Portal."
-                },
-            )
-
-        # Real-time revocation & active status verification
-        key_info = await verify_api_key_with_portal(api_key)
-        if not key_info.get("valid") or not key_info.get("is_active"):
-            reason = key_info.get("reason", "invalid")
-            error_msg = (
-                "API key has been permanently revoked. Generate a new key at https://cricpulse-portal.onrender.com"
-                if reason == "revoked"
-                else "Invalid X-API-Key credential. Verify your key in the CricPulse Portal."
-            )
-            return JSONResponse(
-                status_code=401,
-                content={"detail": error_msg},
-            )
-
-        request.state.api_key = api_key
-        request.state.rate_limit = key_info.get("rate_limit_per_minute", RATE_LIMIT)
-
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def rate_limit_middleware(request: Request, call_next):
-    global last_cleanup_time
-
-    # 1. Skip rate limiting for Swagger docs, root, and health checks
-    if request.url.path in (
-        "/docs",
-        "/redoc",
-        "/openapi.json",
-        "/health",
-        "/db-health",
-        "/",
-    ):
-        return await call_next(request)
-
-    # 2. Multi-tenant Client Identification:
-    # Key-based for authenticated callers (protects customer backend microservices from single-IP bottleneck)
-    # IP-based for unauthenticated public probes
-    api_key = getattr(request.state, "api_key", None) or request.headers.get("X-API-Key")
-    client_ip = get_client_ip(request)
-    client_identifier = f"key:{api_key}" if api_key else f"ip:{client_ip}"
-    limit = getattr(request.state, "rate_limit", RATE_LIMIT)
-
-    now = time.time()
-
-    # 3. Periodic memory cleanup to prevent unbounded dict growth (OOM protection)
-    if now - last_cleanup_time > CLEANUP_INTERVAL:
-        stale_keys = [
-            k
-            for k, timestamps in request_history.items()
-            if not timestamps or (now - timestamps[-1] >= WINDOW_SECONDS)
-        ]
-        for k in stale_keys:
-            del request_history[k]
-        last_cleanup_time = now
-
-    # 4. Keep only timestamps within the last 60 seconds for the active client
-    timestamps = [t for t in request_history[client_identifier] if now - t < WINDOW_SECONDS]
-    request_history[client_identifier] = timestamps
-
-    # 5. Check if limit exceeded
-    if len(timestamps) >= limit:
-        retry_after = int(WINDOW_SECONDS - (now - timestamps[0]))
-        return JSONResponse(
-            status_code=429,
-            content={
-                "detail": (
-                    f"Rate limit exceeded ({limit} req/min). "
-                    f"Try again in {max(1, retry_after)} seconds."
-                )
-            },
-            headers={
-                "Retry-After": str(max(1, retry_after)),
-                "X-RateLimit-Limit": str(limit),
-                "X-RateLimit-Remaining": "0",
-                "X-RateLimit-Reset": str(int(now + max(1, retry_after))),
-            },
-        )
-
-    # 6. Record this request and continue
-    request_history[client_identifier].append(now)
-    response = await call_next(request)
-
-    # 7. Inject standard RFC 6585 Rate-Limit headers
-    response.headers["X-RateLimit-Limit"] = str(limit)
-    response.headers["X-RateLimit-Remaining"] = str(max(0, limit - len(timestamps) - 1))
-    response.headers["X-RateLimit-Reset"] = str(int(now + WINDOW_SECONDS))
-    return response
 
 
 app.include_router(api_router, prefix="/api/v1")
 
 
-# Home route returns my project name and description
 @app.get("/")
 def home():
     return {
@@ -316,7 +442,6 @@ def home():
     }
 
 
-# Database connection dependency with guaranteed cleanup via get_db
 @app.get("/db-health")
 def db_health_check(db: duckdb.DuckDBPyConnection = Depends(get_db)):
     result = db.execute("SELECT 1").fetchone()
@@ -331,7 +456,7 @@ def db_health_check(db: duckdb.DuckDBPyConnection = Depends(get_db)):
 def health_check():
     return {
         "status": "online",
-        "environment": "development",
+        "environment": ENVIRONMENT,
         "version": "1.0.0",
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

@@ -2,8 +2,8 @@ from typing import Any
 
 import duckdb
 
-from ipl_analytics.db.session import get_connection
 from ipl_analytics.pipelines.transform import TEAM_MAPPING, VENUE_MAPPING
+from ipl_analytics.repositories.base import BaseRepository
 from ipl_analytics.schemas.analytics import (
     HeadToHeadResponse,
     TossImpactResponse,
@@ -15,13 +15,11 @@ from ipl_analytics.schemas.player import (
 )
 
 
-class AnalyticsRepository:
+class AnalyticsRepository(BaseRepository):
     """Repository for IPL analytical aggregations and leaderboards in DuckDB."""
 
     def __init__(self, connection: duckdb.DuckDBPyConnection | None = None) -> None:
-        self.con = (
-            connection if connection is not None else get_connection(read_only=True)
-        )
+        super().__init__(connection)
         self._delivery_cols = self._get_table_columns("clean_deliveries")
 
     def _get_table_columns(self, table_name: str) -> set[str]:
@@ -29,16 +27,8 @@ class AnalyticsRepository:
         try:
             rows = self.con.execute(f"PRAGMA table_info('{table_name}')").fetchall()
             return {str(row[1]).lower() for row in rows}
-        except Exception:
+        except duckdb.Error:
             return set()
-
-    @staticmethod
-    def _fetch_dicts(cursor: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-        """Convert DuckDB cursor rows into dicts while preserving SQL NULL as Python None."""
-        if cursor.description is None:
-            return []
-        columns = [col[0] for col in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
     def get_head_to_head(self, team1: str, team2: str) -> HeadToHeadResponse:
         """Compare two teams across all historical IPL matches, harmonizing franchise renamings."""
@@ -181,9 +171,7 @@ class AnalyticsRepository:
                 COALESCE(MAX(innings_score), 0) AS highest_total
             FROM innings_totals
         """
-        escaped = (
-            clean_venue.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
+        escaped = self._escape_like(clean_venue)
         rows = self._fetch_dicts(self.con.execute(query, [clean_venue, f"%{escaped}%"]))
 
         if not rows or rows[0]["total_matches"] == 0:

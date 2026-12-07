@@ -8,7 +8,17 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: ENFORCE_API_KEYS
+        value: "true"
+      - key: ALLOW_OFFLINE_KEY_FALLBACK
+        value: "false"
+      - key: PORTAL_INTERNAL_URL
+        value: https://cricpulse-portal.onrender.com
+      - key: INTERNAL_SERVICE_SECRET
+        sync: false
       - key: RATE_LIMIT_REQUESTS
         value: "100"
       - key: RATE_LIMIT_WINDOW_SECONDS
         value: "60"
+      - key: NUM_PROXIES
+        value: "1"

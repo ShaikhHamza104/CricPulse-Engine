@@ -1,9 +1,7 @@
 from typing import Any
 
-import duckdb
-
-from ipl_analytics.db.session import get_connection
 from ipl_analytics.pipelines.transform import TEAM_MAPPING, VENUE_MAPPING
+from ipl_analytics.repositories.base import BaseRepository
 from ipl_analytics.schemas.match import (
     MatchDetail,
     MatchFilterParams,
@@ -12,25 +10,8 @@ from ipl_analytics.schemas.match import (
 )
 
 
-class MatchRepository:
+class MatchRepository(BaseRepository):
     """Repository for querying IPL match data from DuckDB."""
-
-    def __init__(self, connection: duckdb.DuckDBPyConnection | None = None) -> None:
-        self.con = (
-            connection if connection is not None else get_connection(read_only=True)
-        )
-
-    @staticmethod
-    def _fetch_dicts(cursor: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-        """Convert DuckDB cursor rows into dicts while preserving SQL NULL as Python None.
-
-        Note: Avoids `.df().to_dict(orient="records")` because Pandas converts
-        SQL NULL into `float('nan')`, which crashes Pydantic's Optional[str] validation.
-        """
-        if cursor.description is None:
-            return []
-        columns = [col[0] for col in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
     def get_by_id(self, match_id: Any) -> MatchDetail | None:
         """Look up a single match by its match_id."""
@@ -91,21 +72,12 @@ class MatchRepository:
         if venue is not None and venue.strip():
             raw_venue = venue.strip().lower()
             clean_venue = VENUE_MAPPING.get(raw_venue, raw_venue)
-            escaped_venue = (
-                clean_venue.replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            )
+            escaped_venue = self._escape_like(clean_venue)
             conditions.append("venue ILIKE ? ESCAPE '\\'")
             params.append(f"%{escaped_venue}%")
 
         if city is not None and city.strip():
-            escaped_city = (
-                city.strip()
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            )
+            escaped_city = self._escape_like(city)
             conditions.append("city ILIKE ? ESCAPE '\\'")
             params.append(f"%{escaped_city}%")
 

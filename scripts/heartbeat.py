@@ -20,9 +20,14 @@ def run_heartbeat():
                 start = time.perf_counter()
                 resp = httpx.get(url, timeout=15.0)
                 duration = time.perf_counter() - start
-                print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] PING {url} -> {resp.status_code} ({duration:.2f}s)")
+                print(
+                    f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] "
+                    f"PING {url} -> {resp.status_code} ({duration:.2f}s)"
+                )
             except Exception as exc:
-                print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] PING {url} -> Error: {exc}")
+                print(
+                    f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] PING {url} -> Error: {exc}"
+                )
         time.sleep(INTERVAL_SECONDS)
 
 

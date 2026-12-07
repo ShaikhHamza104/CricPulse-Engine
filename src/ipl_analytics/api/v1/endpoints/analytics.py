@@ -18,8 +18,12 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
 @router.get("/head-to-head", response_model=HeadToHeadResponse)
 def head_to_head(
-    team1: str = Query(..., description="First team name (e.g. 'Chennai Super Kings')"),
-    team2: str = Query(..., description="Second team name (e.g. 'Mumbai Indians')"),
+    team1: str = Query(
+        ..., min_length=1, max_length=100, description="First team name (e.g. 'CSK')"
+    ),
+    team2: str = Query(
+        ..., min_length=1, max_length=100, description="Second team name (e.g. 'MI')"
+    ),
     repo: AnalyticsRepository = Depends(get_analytics_repo),
 ):
     """
@@ -27,6 +31,11 @@ def head_to_head(
     """
     raw_t1 = team1.strip().lower()
     raw_t2 = team2.strip().lower()
+    if not raw_t1 or not raw_t2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="team1 and team2 must not be empty.",
+        )
     norm1 = TEAM_MAPPING.get(raw_t1, raw_t1)
     norm2 = TEAM_MAPPING.get(raw_t2, raw_t2)
 
@@ -50,7 +59,12 @@ def toss_impact(
 
 @router.get("/venue", response_model=VenueStatsResponse)
 def venue_stats(
-    venue: str = Query(..., description="Stadium venue name (e.g. 'Wankhede Stadium')"),
+    venue: str = Query(
+        ...,
+        min_length=1,
+        max_length=150,
+        description="Stadium venue name (e.g. 'Wankhede Stadium')",
+    ),
     repo: AnalyticsRepository = Depends(get_analytics_repo),
 ):
     """
@@ -68,7 +82,7 @@ def venue_stats(
 @router.get("/orange-cap", response_model=list[PlayerBattingStats])
 def orange_cap(
     season: int | None = Query(
-        None, description="Filter by IPL season year (e.g. 2023)"
+        None, ge=2008, le=2100, description="Filter by IPL season year (e.g. 2024)"
     ),
     limit: int = Query(10, ge=1, le=100, description="Leaderboard size (default 10)"),
     repo: AnalyticsRepository = Depends(get_analytics_repo),
@@ -82,7 +96,7 @@ def orange_cap(
 @router.get("/purple-cap", response_model=list[PlayerBowlingStats])
 def purple_cap(
     season: int | None = Query(
-        None, description="Filter by IPL season year (e.g. 2023)"
+        None, ge=2008, le=2100, description="Filter by IPL season year (e.g. 2024)"
     ),
     limit: int = Query(10, ge=1, le=100, description="Leaderboard size (default 10)"),
     repo: AnalyticsRepository = Depends(get_analytics_repo),

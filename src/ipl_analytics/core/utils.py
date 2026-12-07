@@ -3,13 +3,15 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from ipl_analytics.core.config import DUCKDB_PATH, PROJECT_ROOT
+
 
 def get_project_root() -> Path:
-    return Path(__file__).resolve().parents[3]
+    return PROJECT_ROOT
 
 
 def get_db_path() -> Path:
-    return get_project_root() / "data" / "processed" / "ipl.duckdb"
+    return DUCKDB_PATH
 
 
 DB_PATH = get_db_path()

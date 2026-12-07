@@ -1,7 +1,7 @@
 # 🏏 IPL Analytics & REST API Engine — Project Status & Roadmap
 
 > **Date:** November 4, 2026  
-> **Status:** 100% Complete & LIVE in Production | 92 Automated Tests Passing | 0 Flake8 Issues  
+> **Status:** 100% Complete & LIVE in Production | 110 Automated Tests Passing | 0 Flake8 Issues  
 > **Live API:** [https://cricpulse-engine.onrender.com](https://cricpulse-engine.onrender.com) | **Swagger Docs:** [https://cricpulse-engine.onrender.com/docs](https://cricpulse-engine.onrender.com/docs)  
 > **Overall Progress:** **100% Complete**
 
@@ -18,7 +18,7 @@ CricPulse-Engine has completed all core data engineering, API development, domai
 - **Data Engineering**: 1,243 IPL matches and 295,732 deliveries processed into DuckDB with zero referential integrity or boundary count issues.
 - **Cricket Domain Logic**: Fully compliant with official IPL rules (overs notation decimal `0..5`, Orange Cap excluding wides from balls faced, Super Overs exclusion, franchise alias mapping for CSK, RCB, MI, KKR, etc.).
 - **Code Quality**: 100% compliant with PEP 8 and static typing (`flake8` = 0 issues, `mypy` = 0 issues across 45 modules, `ruff` = formatted).
-- **Automated Testing**: 92 automated tests passing in under 3 seconds across Unit, Integration, and API layers.
+- **Automated Testing**: 110 automated tests passing across Unit, Integration, Security, and API layers.
 - **CI/CD Pipeline**: GitHub Actions workflows enforcing Conventional Commits, zero-tolerance Flake8 linting, Mypy type analysis, and Docker container builds.
 
 ---
@@ -73,7 +73,7 @@ IPL REST API ───────┼─── /players
 
 ### 3. Server Stability & Middlewares (`src/ipl_analytics/main.py`)
 - [x] **Database Connection Safety**: `/db-health` and endpoints use generator-based dependencies with guaranteed `finally: con.close()` cleanup, eliminating DuckDB file locking and connection leaks.
-- [x] **Reverse Proxy IP Resolution**: Sliding-window rate limiter inspects `X-Forwarded-For` headers with fallback to `client.host`, supporting cloud load balancers and reverse proxies.
+- [x] **Reverse Proxy IP Resolution**: Sliding-window rate limiter inspects rightmost `X-Forwarded-For` hops (`NUM_PROXIES`) with IP validation and `X-Real-IP` / socket fallback.
 - [x] **Rate-Limiter Memory Eviction**: Periodic sliding-window eviction ensures inactive client IP timestamps are purged, preventing long-running memory leaks.
 - [x] **OWASP Defense-in-Depth Headers**: Automatically injects `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `X-XSS-Protection`.
 - [x] **Telemetry & Latency Headers**: Injects high-resolution `X-Process-Time` and unique UUID `X-Request-ID` into every response.
@@ -84,13 +84,14 @@ IPL REST API ───────┼─── /players
 - [x] **Ruff Formatting**: Formatted with unified PEP 8 standards.
 
 ### 5. Automated Test Suite (`tests/`)
-- [x] **92 Automated Tests Passing in 2.93s**:
-  - `tests/unit/test_transform.py`: 30 unit tests for franchise aliases, historical renames, and venue normalization.
-  - `tests/unit/test_analytics_service.py`: 27 unit tests for cricket overs math, strike rate, economy rate, and Pydantic validation.
-  - `tests/integration/test_repositories.py`: 13 integration tests verifying live DuckDB queries.
-  - `tests/integration/test_pipeline.py`: 4 tests for row counts, foreign key integrity, over bounds, and wicket consistency.
-  - `tests/api/test_matches.py`: 9 API tests for `/health`, `/db-health`, `/matches/`, filters, and 404/422 status codes.
-  - `tests/api/test_players.py`: 9 API tests for `/players/` and `/analytics/` (H2H, Caps, Venue stats).
+- [x] **110 Automated Tests Passing**:
+  - `tests/unit/test_transform.py`: Franchise aliases, historical renames, and venue normalization.
+  - `tests/unit/test_analytics_service.py`: Cricket overs math, strike rate, economy rate, and Pydantic validation.
+  - `tests/integration/test_repositories.py`: Live DuckDB queries.
+  - `tests/integration/test_pipeline.py`: Row counts, foreign key integrity, over bounds, and wicket consistency.
+  - `tests/api/test_matches.py`: `/health`, `/db-health`, `/matches/` filters (`season`, `team`, `venue`, `city`), seasons `2008–2026`, and 404/422 status codes.
+  - `tests/api/test_players.py`: `/players/` and `/analytics/` (H2H, Toss Impact, Caps, Venue stats).
+  - `tests/api/test_security.py`: API key auth, fail-closed verification, `X-Internal-Secret`, tier rate limits, RFC 6585 & OWASP headers, and XFF anti-spoofing.
 
 ### 6. DevOps & CI/CD
 - [x] **GitHub Actions Workflow (`.github/workflows/ci.yml`)**: Multi-job pipeline enforcing Conventional Commits, Flake8, Ruff, Mypy, cricket domain regression tests, and package builds.

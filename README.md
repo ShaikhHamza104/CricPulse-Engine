@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.13-blue.svg?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![DuckDB](https://img.shields.io/badge/DuckDB-OLAP_Engine-FFF000.svg?logo=duckdb&logoColor=black)](https://duckdb.org)
-[![Tests](https://img.shields.io/badge/Tests-92%20Passed-brightgreen.svg?logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-110%20Passed-brightgreen.svg?logo=pytest&logoColor=white)](tests/)
 [![Flake8](https://img.shields.io/badge/Flake8-0%20Issues-brightgreen.svg)](https://flake8.pycqa.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -52,7 +52,7 @@ CricPulse-Engine implements a modern **Medallion Data Architecture** (Bronze/Sil
 
 ## 🚀 Key Features
 
-* **Complete Historical Dataset:** Ingests and cleans **1,243 IPL matches (2008–2024)** and **295,732 ball-by-ball deliveries**.
+* **Complete Historical Dataset:** Ingests and cleans **1,243 IPL matches (2008–2026)** and **295,732 ball-by-ball deliveries**.
 * **Real-World Cricket Domain Engineering:**
   * **Overs Decimal Notation:** Strictly formats overs as `(balls // 6) + ((balls % 6) / 10.0)` so the decimal part is always `0` to `5` (e.g. `605.1` overs for Bumrah).
   * **Orange Cap Accuracy:** Wides are excluded from balls faced; Super Overs excluded from player run totals.
@@ -61,8 +61,8 @@ CricPulse-Engine implements a modern **Medallion Data Architecture** (Bronze/Sil
   * **Venue Par Scores:** Averages computed strictly on completed/bowled-out innings ($\ge 19$ overs or 10 wickets) to prevent rain-shortened matches from corrupting stadium par.
 * **Columnar OLAP Acceleration:** Leverages **DuckDB and Parquet** for analytical aggregations (`SUM`, `FILTER`, `GROUP BY`), executing complex queries in under 30ms.
 * **Production Middleware Stack:**
-  * **Sliding-Window Rate Limiter:** Enforces 60 requests/minute per IP with automatic memory cleanup to protect RAM limits.
-  * **Reverse Proxy Support:** Detects real client IP via `X-Forwarded-For` with automatic fallback.
+  * **Tier-Aware Sliding-Window Rate Limiter:** Enforces per-key tier quotas (`60` Free / `300` Pro / `1200` Enterprise) or IP limits (`RATE_LIMIT_REQUESTS`) with automatic memory eviction and RFC 6585 headers.
+  * **Reverse Proxy Support:** Extracts rightmost proxy-appended client IP from `X-Forwarded-For` (`NUM_PROXIES`) with IP validation.
   * **OWASP Hardening:** Injects `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `X-XSS-Protection`.
   * **Latency Profiling:** High-resolution `X-Process-Time` timer stamped on every response.
   * **Correlation Tracing:** `X-Request-ID` UUID propagation across logs and responses.
@@ -78,7 +78,7 @@ Interactive Swagger UI documentation is available live at:
 ### 1. Matches (`/api/v1/matches`)
 * `GET /api/v1/matches` — Paginated match summaries with filtering by season, team alias, venue, and city.
 * `GET /api/v1/matches/{match_id}` — Full scorecard metadata, toss decision, and player of the match.
-* `GET /api/v1/matches/seasons` — Distinct sorted list of all IPL seasons (2008–2024).
+* `GET /api/v1/matches/seasons` — Distinct sorted list of all IPL seasons (2008–2026).
 
 ### 2. Players (`/api/v1/players`)
 * `GET /api/v1/players` — Searchable player directory with pagination (`?search=Kohli`).
@@ -102,13 +102,13 @@ Interactive Swagger UI documentation is available live at:
 The repository is protected by a 3-layer automated test suite and strict linting:
 
 ```bash
-# Run all 92 automated tests
+# Run all 110 automated tests
 uv run pytest tests/ -v
 
 # Run Flake8 linter (0 issues)
 uv run --with flake8 flake8 --count
 
-# Run Mypy static type checker (0 errors across 45 files)
+# Run Mypy static type checker (0 errors across all source and test files)
 uv run mypy src tests
 
 # Verify Ruff code formatting
