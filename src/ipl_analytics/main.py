@@ -30,6 +30,7 @@ from ipl_analytics.core.config import (
     RATE_LIMIT_WINDOW_SECONDS,
     SENTRY_DSN,
 )
+from ipl_analytics.mcp_server import mcp
 
 # Cryptographic token structure: cric_live_ followed by 32 to 64 lowercase hexadecimal chars
 API_KEY_PATTERN = re.compile(r"^cric_live_[0-9a-f]{32,64}$")
@@ -185,10 +186,17 @@ def get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
 
 
+mcp_app = mcp.http_app(
+    path="/",
+    stateless_http=True,
+    host_origin_protection=False,
+)
+
 app = FastAPI(
     title="CricPulse-Engine IPL Analytics API",
     description="High-performance columnar IPL analytics engine powered by FastAPI and DuckDB.",
     version="1.0.0",
+    lifespan=mcp_app.lifespan,
 )
 
 
@@ -308,8 +316,12 @@ async def api_key_validation_middleware(request: Request, call_next):
     if request.url.path in PUBLIC_EXEMPT_PATHS:
         return await call_next(request)
 
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith("/api/") or request.url.path.startswith("/mcp"):
         api_key = request.headers.get("X-API-Key")
+        if not api_key:
+            auth_header = request.headers.get("Authorization", "")
+            if auth_header.lower().startswith("bearer "):
+                api_key = auth_header[7:].strip()
         internal_secret = request.headers.get("X-Internal-Secret", "")
 
         # Trusted server-to-server Portal requests (e.g. Analytics Showcase SSR)
@@ -420,12 +432,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=not is_wildcard_cors,
-    allow_methods=["GET", "HEAD", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "HEAD", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
 app.include_router(api_router, prefix="/api/v1")
+app.mount("/mcp", mcp_app)
 
 
 @app.get("/")
