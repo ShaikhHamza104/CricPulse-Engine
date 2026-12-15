@@ -117,7 +117,8 @@ class TestFastMCPServer:
         async def _check():
             async with Client(mcp) as client:
                 await client.call_tool(
-                    "get_head_to_head", {"team1": "RCB", "team2": "Royal Challengers Bangalore"}
+                    "get_head_to_head",
+                    {"team1": "RCB", "team2": "Royal Challengers Bangalore"},
                 )
 
         with pytest.raises(ToolError, match="two different teams"):
