@@ -197,3 +197,39 @@ class TestFastMCPServer:
             )
             assert call_resp.status_code == 200
             assert "2024" in call_resp.text
+
+    def test_mcp_http_without_trailing_slash_no_redirect(self) -> None:
+        mock_verify = AsyncMock(
+            return_value={
+                "valid": True,
+                "is_active": True,
+                "tier": "pro",
+                "rate_limit_per_minute": 300,
+            }
+        )
+        token = "cric_live_9a7b2c4d8e1f0a2b3c4d5e6f7a8b9c0d"
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        }
+        with (
+            patch("ipl_analytics.main.ENFORCE_API_KEYS", True),
+            patch("ipl_analytics.main.verify_api_key_with_portal", mock_verify),
+            TestClient(app) as http_client,
+        ):
+            init_resp = http_client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "claude-connector", "version": "1.0"},
+                    },
+                },
+                headers=headers,
+                follow_redirects=False,
+            )
+            assert init_resp.status_code == 200

@@ -35,6 +35,7 @@ dev = [
 [project.scripts]
 ipl-api = "ipl_api:main"
 ipl-mcp = "ipl_analytics.mcp_server:main"
+ipl-mcp-client = "ipl_analytics.mcp_client:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]

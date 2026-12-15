@@ -7,6 +7,7 @@ import time
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 import httpx
@@ -428,6 +429,19 @@ async def add_request_id_header(request: Request, call_next):
 
 is_wildcard_cors = "*" in CORS_ALLOWED_ORIGINS
 
+
+class _NormalizeMCPPathMiddleware:
+    """Rewrite exact `/mcp` requests to `/mcp/` so strict clients avoid 307 redirects."""
+
+    def __init__(self, asgi_app: Any) -> None:
+        self.app = asgi_app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and scope.get("path") == "/mcp":
+            scope = dict(scope, path="/mcp/")
+        await self.app(scope, receive, send)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOWED_ORIGINS,
@@ -435,6 +449,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "HEAD", "OPTIONS"],
     allow_headers=["*"],
 )
+app.add_middleware(_NormalizeMCPPathMiddleware)
 
 
 app.include_router(api_router, prefix="/api/v1")
