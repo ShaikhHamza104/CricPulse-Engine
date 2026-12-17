@@ -4,10 +4,11 @@
 >
 > 🌐 **Live API:** [cricpulse-engine.onrender.com](https://cricpulse-engine.onrender.com) | 📚 **Swagger Docs:** [/docs](https://cricpulse-engine.onrender.com/docs) | 🔑 **Get Free API Key:** [CricPulse-Portal](https://cricpulse-portal.onrender.com) ([Repo](https://github.com/ShaikhHamza104/CricPulse-Portal))
 
+[![CI](https://github.com/ShaikhHamza104/CricPulse-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ShaikhHamza104/CricPulse-Engine/actions/workflows/ci.yml)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-blue.svg?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![DuckDB](https://img.shields.io/badge/DuckDB-OLAP-FFF000.svg?logo=duckdb&logoColor=black)](https://duckdb.org)
-[![Tests](https://img.shields.io/badge/Tests-110%20Passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-132%20Passed-brightgreen.svg)](tests/)
 [![Flake8](https://img.shields.io/badge/Flake8-0%20Issues-brightgreen.svg)](.flake8)
 [![Mypy](https://img.shields.io/badge/Mypy-0%20Errors-brightgreen.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
